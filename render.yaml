@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: douyin-bili-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGINS
+        value: "*"
+      - key: BILIBILI_SESSDATA
+        sync: false

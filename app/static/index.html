@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<title>Tải Video Douyin & Bilibili</title>
+<meta name="description" content="Tải video không watermark từ Douyin và Bilibili">
+<meta name="theme-color" content="#F4F5F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0B0D10" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tải Video">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/static/icon-192.png">
+<style>
+  :root {
+    --bg: #F4F5F7; --card: #FFFFFF; --card-alt: #EEF0F3; --border: #E1E4E8;
+    --text: #111418; --muted: #6B7280; --primary: #111418; --primary-text: #FFFFFF;
+    --accent: #FE2C55; --danger: #DC2626; --success: #16A34A;
+    --douyin: #FE2C55; --bilibili: #00A1D6; --overlay: rgba(0,0,0,.55);
+    --shadow: 0 6px 24px rgba(0,0,0,.08);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0B0D10; --card: #16191E; --card-alt: #1F2329; --border: #2A2F36;
+      --text: #F3F4F6; --muted: #9CA3AF; --primary: #F3F4F6; --primary-text: #0B0D10;
+      --danger: #F87171; --success: #4ADE80; --bilibili: #23ADE5; --overlay: rgba(0,0,0,.6);
+      --shadow: 0 6px 24px rgba(0,0,0,.4);
+    }
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    display: flex; flex-direction: column; min-height: 100dvh;
+  }
+  button { font: inherit; border: 0; cursor: pointer; color: inherit; }
+  svg { flex: none; }
+  .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  header {
+    padding: calc(env(safe-area-inset-top) + 14px) 20px 4px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    max-width: 640px; width: 100%; margin: 0 auto;
+  }
+  .brand { display: flex; align-items: center; gap: 8px; }
+  .brand h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+  .brand .icon { color: var(--accent); width: 22px; height: 22px; }
+  .sub { color: var(--muted); font-size: 13px; padding: 0 20px; max-width: 640px; width: 100%; margin: 0 auto; }
+  .status {
+    display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+    border-radius: 15px; background: var(--card); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--success); } .dot.bad { background: var(--danger); }
+
+  main { flex: 1; width: 100%; max-width: 640px; margin: 0 auto; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+
+  .box { background: var(--card); border: 1px solid var(--border); border-radius: 20px; }
+  .banner { display: flex; align-items: center; gap: 10px; padding: 12px; border-width: 1.5px; border-radius: 16px; }
+  .banner .txt { flex: 1; min-width: 0; }
+  .banner b { font-size: 13px; display: block; }
+  .banner small { color: var(--muted); font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; height: 36px; padding: 0 12px; border-radius: 10px; font-weight: 700; font-size: 13px; color: #fff; }
+  .ghost { background: none; color: var(--muted); padding: 4px; }
+
+  .loading { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 0; color: var(--muted); font-size: 14px; }
+  .spinner { width: 32px; height: 32px; border-radius: 50%; border: 3px solid var(--card-alt); border-top-color: var(--accent); animation: spin .8s linear infinite; }
+  .spinner.sm { width: 20px; height: 20px; border-width: 2.5px; border-color: rgba(255,255,255,.35); border-top-color: currentColor; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .error { display: flex; gap: 10px; padding: 14px; border-radius: 16px; border-color: var(--danger); align-items: flex-start; font-size: 14px; }
+  .error .icon { color: var(--danger); width: 20px; height: 20px; margin-top: 1px; }
+
+  .card { overflow: hidden; box-shadow: var(--shadow); }
+  .thumb { position: relative; aspect-ratio: 16 / 9; background: var(--card-alt); }
+  .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .badge { position: absolute; padding: 4px 8px; border-radius: 8px; color: #fff; font-size: 12px; font-weight: 700; background: var(--overlay); }
+  .badge.tl { top: 10px; left: 10px; } .badge.tr { top: 10px; right: 10px; } .badge.br { bottom: 10px; right: 10px; }
+  .card-body { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .author { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .author .icon { width: 14px; height: 14px; }
+  .title { font-size: 16px; font-weight: 700; line-height: 22px; margin: 0 0 4px;
+           display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; word-break: break-word; }
+  .btn { height: 52px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; font-size: 15px; width: 100%; transition: opacity .15s, transform .1s; }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .45; cursor: default; transform: none; }
+  .btn.primary { background: var(--primary); color: var(--primary-text); }
+  .btn.secondary { background: var(--card-alt); color: var(--text); }
+  .btn.save { background: var(--success); color: #fff; }
+
+  .howto { margin-top: auto; padding: 4px 4px 8px; }
+  .howto h2 { font-size: 16px; margin: 0 0 6px; }
+  .howto ol { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14px; line-height: 1.7; }
+  .howto .tip { margin-top: 12px; padding: 12px; border-radius: 14px; font-size: 13px; color: var(--muted); }
+  .howto .tip b { color: var(--text); }
+
+  .dock {
+    position: sticky; bottom: 0; background: var(--bg); border-top: 1px solid var(--border);
+    padding: 12px 16px calc(env(safe-area-inset-bottom) + 10px);
+  }
+  .dock-inner { max-width: 640px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  .input-wrap { display: flex; align-items: center; height: 56px; padding: 0 6px 0 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--border); }
+  .input-wrap .icon { color: var(--muted); margin-right: 8px; }
+  .input-wrap input { flex: 1; min-width: 0; height: 100%; background: none; border: 0; outline: 0; color: var(--text); font-size: 16px; }
+  .input-wrap input::placeholder { color: var(--muted); }
+  .input-chip { height: 40px; padding: 0 12px; border-radius: 12px; display: inline-flex; align-items: center; gap: 4px; font-weight: 700; font-size: 14px; margin-left: 6px; }
+  .input-chip.paste { background: var(--accent); color: #fff; }
+  .input-chip.clear { background: var(--card-alt); color: var(--text); }
+  .go { height: 56px; border-radius: 16px; background: var(--accent); color: #fff; font-size: 17px; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .go:disabled { opacity: .6; }
+
+  .progress { padding: 14px; border-radius: 16px; display: flex; flex-direction: column; gap: 10px; }
+  .progress .row { display: flex; align-items: center; gap: 8px; }
+  .progress .label { flex: 1; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .progress .pct { color: var(--accent); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .track { height: 8px; border-radius: 4px; background: var(--card-alt); overflow: hidden; position: relative; }
+  .bar { height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width .15s ease-out; }
+  .bar.indet { width: 35%; position: absolute; animation: indet 1.1s ease-in-out infinite; }
+  @keyframes indet { from { left: -35%; } to { left: 100%; } }
+  .bytes { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+  .toast {
+    position: fixed; left: 16px; right: 16px; top: calc(env(safe-area-inset-top) + 10px); z-index: 50;
+    max-width: 520px; margin: 0 auto; display: flex; gap: 10px; align-items: center;
+    padding: 12px 14px; border-radius: 14px; background: var(--card); border: 1px solid var(--border); box-shadow: var(--shadow);
+    font-size: 14px; font-weight: 500; transform: translateY(-140%); opacity: 0; transition: transform .25s, opacity .25s;
+  }
+  .toast.show { transform: none; opacity: 1; }
+  .toast .icon { width: 20px; height: 20px; }
+  .toast.success .icon { color: var(--success); } .toast.error .icon { color: var(--danger); }
+
+  .sheet-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
+  .sheet { width: 100%; max-width: 640px; background: var(--card); border-radius: 22px 22px 0 0; padding: 20px 16px calc(env(safe-area-inset-bottom) + 16px); display: flex; flex-direction: column; gap: 10px; animation: up .25s ease-out; }
+  @keyframes up { from { transform: translateY(100%); } }
+  .sheet h3 { margin: 0; font-size: 17px; }
+  .sheet p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.9 5.8L20 10.7l-6.1 1.9L12 18.5l-1.9-5.9L4 10.7l6.1-1.9z"/><path d="M19 3v4M17 5h4"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M16 4h2a2 2 0 0 1 2 2v4"/><path d="M21 14H11"/><path d="m15 10-4 4 4 4"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+    <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-images" viewBox="0 0 24 24"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect x="6" y="2" width="16" height="16" rx="2"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></symbol>
+  </defs>
+</svg>
+
+<header>
+  <div class="brand">
+    <svg class="icon"><use href="#i-spark"/></svg>
+    <h1>Tải Video</h1>
+  </div>
+  <button class="status" id="status" type="button" aria-label="Kiểm tra máy chủ">
+    <span class="dot" id="statusDot"></span><span id="statusText">Đang kiểm tra</span>
+  </button>
+</header>
+<div class="sub">Douyin & Bilibili • Không watermark</div>
+
+<main id="main">
+  <div class="box banner" id="banner" hidden>
+    <div class="txt"><b id="bannerTitle"></b><small id="bannerUrl"></small></div>
+    <button class="chip" id="bannerUse" type="button"><svg class="icon"><use href="#i-paste"/></svg>Dán</button>
+    <button class="ghost" id="bannerClose" type="button" aria-label="Bỏ qua"><svg class="icon"><use href="#i-x"/></svg></button>
+  </div>
+
+  <div class="box loading" id="loading" hidden><div class="spinner"></div>Đang phân tích link...</div>
+
+  <div class="box error" id="error" hidden><svg class="icon"><use href="#i-alert"/></svg><div id="errorText"></div></div>
+
+  <div class="box card" id="card" hidden>
+    <div class="thumb">
+      <img id="thumb" alt="" referrerpolicy="no-referrer">
+      <span class="badge tl" id="badgePlatform"></span>
+      <span class="badge tr" id="badgeDuration" hidden></span>
+      <span class="badge br" id="badgeQuality" hidden></span>
+    </div>
+    <div class="card-body">
+      <div class="author" id="authorRow"><svg class="icon"><use href="#i-user"/></svg><span id="author"></span></div>
+      <p class="title" id="title"></p>
+      <button class="btn primary" id="btnVideo" type="button"></button>
+      <button class="btn secondary" id="btnAudio" type="button"></button>
+    </div>
+  </div>
+
+  <section class="howto" id="howto">
+    <h2>Cách dùng</h2>
+    <ol>
+      <li>Trong Douyin/Bilibili bấm “Chia sẻ” → “Sao chép link”.</li>
+      <li>Quay lại đây, bấm “Dán link”.</li>
+      <li>Bấm “Tải Video”, tải xong bấm “Lưu vào Ảnh”.</li>
+    </ol>
+    <div class="box tip" id="installTip"></div>
+  </section>
+</main>
+
+<div class="dock">
+  <div class="dock-inner">
+    <div class="box progress" id="progress" hidden>
+      <div class="row">
+        <span class="label" id="progLabel"></span>
+        <span class="pct" id="progPct">…</span>
+        <button class="ghost" id="progCancel" type="button" aria-label="Hủy tải"><svg class="icon"><use href="#i-x"/></svg></button>
+      </div>
+      <div class="track"><div class="bar" id="progBar"></div></div>
+      <div class="bytes" id="progBytes">Đang chuẩn bị...</div>
+    </div>
+    <form class="input-wrap" id="form" autocomplete="off">
+      <svg class="icon"><use href="#i-link"/></svg>
+      <input id="input" type="text" inputmode="url" enterkeyhint="go" placeholder="Dán link hoặc đoạn chia sẻ Douyin / Bilibili" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Link video">
+      <button class="input-chip paste" id="btnPaste" type="button"><svg class="icon"><use href="#i-paste"/></svg>Dán link</button>
+      <button class="input-chip clear" id="btnClear" type="button" hidden><svg class="icon"><use href="#i-x"/></svg>Xóa</button>
+    </form>
+    <button class="go" id="btnGo" type="button">Lấy Video</button>
+  </div>
+</div>
+
+<div class="sheet-backdrop" id="sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <h3 id="sheetTitle">Tải xong!</h3>
+    <p id="sheetText"></p>
+    <button class="btn save" id="sheetSave" type="button"><svg class="icon"><use href="#i-save"/></svg><span id="sheetSaveText">Lưu vào Ảnh</span></button>
+    <button class="btn secondary" id="sheetClose" type="button">Đóng</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"><svg class="icon"><use id="toastIcon" href="#i-check"/></svg><span id="toastText"></span></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // Backend phục vụ trang này nên gọi API cùng origin. Có thể ép địa chỉ khác bằng ?api=https://...
+  const API = (new URLSearchParams(location.search).get('api') || '').replace(/\/+$/, '');
+  const MAX_IN_MEMORY = 450 * 1024 * 1024; // file lớn hơn thì để trình duyệt tự tải (tránh tràn RAM trên iPhone)
+
+  const $ = (id) => document.getElementById(id);
+  const ua = navigator.userAgent;
+  const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+  const state = { info: null, loading: false, downloading: false, abort: null, pendingFiles: null, lastClip: '' };
+
+  // ------------------------------------------------------------------ tiện ích
+  const LINK_RE = /(https?:\/\/)?((?:[\w-]+\.)*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|bili2233\.cn))\/[^\s，。！？、）】]*/i;
+  function detectLink(text) {
+    if (!text) return null;
+    const m = text.match(LINK_RE);
+    if (m) return { platform: /douyin/i.test(m[2]) ? 'douyin' : 'bilibili', url: m[1] ? m[0] : 'https://' + m[0] };
+    const bv = text.match(/\bBV[0-9A-Za-z]{10}\b/);
+    return bv ? { platform: 'bilibili', url: 'https://www.bilibili.com/video/' + bv[0] } : null;
+  }
+  const platformName = (p) => (p === 'douyin' ? 'Douyin' : 'Bilibili');
+  function fmtDuration(sec) {
+    if (!sec || sec <= 0) return null;
+    sec = Math.round(sec);
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  }
+  function fmtBytes(b) {
+    if (!b || b < 0) return '0 B';
+    const u = ['B', 'KB', 'MB', 'GB']; let i = 0;
+    while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; }
+    return b.toFixed(i ? 1 : 0) + ' ' + u[i];
+  }
+  function fileNameFromPath(path, fallback) {
+    try { return new URL(path, location.origin).searchParams.get('name') || fallback; } catch { return fallback; }
+  }
+  const icon = (id) => `<svg class="icon"><use href="#${id}"/></svg>`;
+
+  let toastTimer;
+  function toast(msg, type = 'info') {
+    const t = $('toast');
+    t.className = 'toast show ' + type;
+    $('toastIcon').setAttribute('href', type === 'error' ? '#i-alert' : '#i-check');
+    $('toastText').textContent = msg;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), type === 'error' ? 4500 : 2800);
+  }
+  $('toast').addEventListener('click', () => $('toast').classList.remove('show'));
+
+  // ------------------------------------------------------------------ trạng thái máy chủ
+  async function ping() {
+    $('statusDot').className = 'dot'; $('statusText').textContent = 'Đang kiểm tra';
+    try {
+      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 8000);
+      const r = await fetch(API + '/health', { signal: ctrl.signal, cache: 'no-store' });
+      clearTimeout(t);
+      setOnline(r.ok);
+    } catch { setOnline(false); }
+  }
+  function setOnline(ok) {
+    $('statusDot').className = 'dot ' + (ok ? 'ok' : 'bad');
+    $('statusText').textContent = ok ? 'Máy chủ OK' : 'Mất kết nối';
+  }
+  $('status').addEventListener('click', ping);
+
+  // ------------------------------------------------------------------ giao diện chung
+  function render() {
+    const hasInput = $('input').value.length > 0;
+    $('btnPaste').hidden = hasInput;
+    $('btnClear').hidden = !hasInput;
+    const busy = state.loading || state.downloading;
+    $('input').disabled = busy; $('btnPaste').disabled = busy; $('btnClear').disabled = busy;
+    $('btnGo').disabled = busy;
+    $('btnGo').innerHTML = state.loading ? '<div class="spinner sm"></div>' : 'Lấy Video';
+    $('loading').hidden = !state.loading;
+    $('howto').hidden = !!(state.info || state.loading || !$('error').hidden || !$('banner').hidden);
+  }
+
+  function showError(msg) {
+    $('errorText').textContent = msg;
+    $('error').hidden = !msg;
+    render();
+  }
+
+  // ------------------------------------------------------------------ clipboard
+  async function readClipboard() {
+    if (!navigator.clipboard || !navigator.clipboard.readText) return null;
+    try { return await navigator.clipboard.readText(); } catch { return null; }
+  }
+
+  // Tự gợi ý khi mở trang: chỉ đọc clipboard nếu trình duyệt đã cho phép sẵn (tránh bật hộp thoại xin quyền).
+  // iOS Safari không cho đọc clipboard mà không có thao tác của người dùng -> dùng nút "Dán link".
+  async function autoDetectClipboard() {
+    if (isIOS || !navigator.permissions) return;
+    try {
+      const p = await navigator.permissions.query({ name: 'clipboard-read' });
+      if (p.state !== 'granted') return;
+      const text = await readClipboard();
+      if (!text || text === state.lastClip || text.trim() === $('input').value.trim()) return;
+      const found = detectLink(text);
+      if (!found) return;
+      state.lastClip = text;
+      $('bannerTitle').textContent = `Phát hiện link ${platformName(found.platform)} trong bộ nhớ tạm`;
+      $('bannerUrl').textContent = found.url;
+      const color = found.platform === 'douyin' ? 'var(--douyin)' : 'var(--bilibili)';
+      $('banner').style.borderColor = color;
+      $('bannerUse').style.background = color;
+      $('banner').dataset.text = text;
+      $('banner').hidden = false;
+      render();
+    } catch { /* trình duyệt không hỗ trợ */ }
+  }
+  $('bannerUse').addEventListener('click', () => {
+    const text = ($('banner').dataset.text || '').trim();
+    $('banner').hidden = true;
+    $('input').value = text;
+    extract();
+  });
+  $('bannerClose').addEventListener('click', () => { $('banner').hidden = true; render(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') autoDetectClipboard(); });
+
+  $('btnPaste').addEventListener('click', async () => {
+    const text = await readClipboard();
+    if (text && text.trim()) {
+      state.lastClip = text;
+      $('banner').hidden = true;
+      $('input').value = text.trim();
+      extract();
+    } else {
+      $('input').focus();
+      toast(isIOS ? 'Chạm giữ vào ô nhập rồi chọn “Dán”.' : 'Không đọc được bộ nhớ tạm. Chạm giữ ô nhập để dán.', 'info');
+      render();
+    }
+  });
+  $('btnClear').addEventListener('click', () => {
+    $('input').value = ''; state.info = null;
+    $('card').hidden = true; showError('');
+    $('input').focus();
+  });
+  $('input').addEventListener('input', render);
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); extract(); });
+  $('btnGo').addEventListener('click', () => extract());
+
+  // ------------------------------------------------------------------ gọi API
+  async function extract() {
+    const value = $('input').value.trim();
+    if (!value) { toast('Vui lòng dán link Douyin hoặc Bilibili.', 'info'); return; }
+    $('input').blur();
+    state.loading = true; state.info = null;
+    $('card').hidden = true; $('banner').hidden = true; showError('');
+    render();
+    try {
+      const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 45000);
+      let res;
+      try {
+        res = await fetch(API + '/api/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: value }),
+          signal: ctrl.signal,
+        });
+      } finally { clearTimeout(t); }
+      let data = null;
+      try { data = await res.json(); } catch { /* không phải JSON */ }
+      if (!res.ok) throw new Error((data && data.error && data.error.message) || `Máy chủ trả lỗi HTTP ${res.status}.`);
+      setOnline(true);
+      state.info = data;
+      renderCard(data);
+    } catch (err) {
+      if (err.name === 'AbortError') showError('Máy chủ phản hồi quá lâu (có thể đang khởi động lại), thử lại sau ít giây.');
+      else if (err instanceof TypeError) { setOnline(false); showError('Không kết nối được máy chủ. Kiểm tra mạng rồi thử lại.'); }
+      else showError(err.message);
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  function renderCard(info) {
+    $('thumb').src = info.thumbnail || '';
+    $('thumb').hidden = !info.thumbnail;
+    const bp = $('badgePlatform');
+    bp.textContent = platformName(info.platform);
+    bp.style.background = info.platform === 'douyin' ? 'var(--douyin)' : 'var(--bilibili)';
+    const d = fmtDuration(info.duration);
+    $('badgeDuration').hidden = !d; $('badgeDuration').textContent = d || '';
+    $('badgeQuality').hidden = !info.quality; $('badgeQuality').textContent = info.quality || '';
+    $('authorRow').hidden = !info.author; $('author').textContent = info.author || '';
+    $('title').textContent = info.title;
+
+    const isImagePost = info.images && info.images.length > 0 && !info.video_download_path;
+    const v = $('btnVideo');
+    v.innerHTML = isImagePost ? `${icon('i-images')}Tải ${info.images.length} ảnh` : `${icon('i-down')}Tải Video (No Watermark)`;
+    v.disabled = isImagePost ? false : !info.video_download_path;
+    const a = $('btnAudio');
+    a.innerHTML = `${icon('i-music')}${info.audio_download_path ? 'Tải Nhạc Nền' : 'Không có nhạc nền'}`;
+    a.disabled = !info.audio_download_path;
+    $('card').hidden = false;
+    render();
+  }
+
+  // ------------------------------------------------------------------ tải file có tiến trình
+  function setProgress({ label, written = 0, total = 0 }) {
+    $('progress').hidden = false;
+    if (label !== undefined) $('progLabel').textContent = label;
+    const bar = $('progBar');
+    if (total > 0) {
+      const pct = Math.min(100, Math.round((written / total) * 100));
+      bar.classList.remove('indet'); bar.style.width = pct + '%';
+      $('progPct').textContent = pct + '%';
+      $('progBytes').textContent = `${fmtBytes(written)} / ${fmtBytes(total)}`;
+    } else {
+      bar.classList.add('indet'); bar.style.width = '';
+      $('progPct').textContent = '…';
+      $('progBytes').textContent = written > 0 ? `Đã tải ${fmtBytes(written)}` : 'Đang chuẩn bị...';
+    }
+  }
+  function hideProgress() { $('progress').hidden = true; }
+  $('progCancel').addEventListener('click', () => state.abort && state.abort.abort());
+
+  /** Tải về bộ nhớ (Blob) với tiến trình. Trả về File, hoặc null nếu đã chuyển sang để trình duyệt tự tải. */
+  async function fetchWithProgress(path, label, fallbackName, mime) {
+    const url = API + path;
+    const name = fileNameFromPath(path, fallbackName);
+    setProgress({ label });
+    const res = await fetch(url, { signal: state.abort.signal });
+    if (!res.ok) {
+      let msg = `Tải thất bại (HTTP ${res.status}).`;
+      try { const j = await res.json(); if (j.error && j.error.message) msg = j.error.message; } catch { /* */ }
+      throw new Error(msg);
+    }
+    const total = Number(res.headers.get('content-length')) || 0;
+
+    // File quá lớn: để trình duyệt tải bằng trình quản lý tải xuống của nó
+    if (total > MAX_IN_MEMORY || !res.body || !res.body.getReader) {
+      state.abort.abort();
+      triggerNativeDownload(url, name);
+      return null;
+    }
+
+    const reader = res.body.getReader();
+    const chunks = []; let written = 0; let last = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value); written += value.length;
+      const now = performance.now();
+      if (now - last > 100) { last = now; setProgress({ written, total }); }
+    }
+    setProgress({ written, total: total || written });
+    const type = res.headers.get('content-type') || mime;
+    return new File(chunks, name, { type });
+  }
+
+  function triggerNativeDownload(url, name) {
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('File lớn: trình duyệt đang tự tải, xem trong mục Tải xuống/Tệp.', 'info');
+  }
+
+  function saveBlobFile(file) {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url; a.download = file.name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  const canShareFiles = (files) => {
+    try { return !!(navigator.canShare && navigator.canShare({ files })); } catch { return false; }
+  };
+
+  /**
+   * Sau khi tải xong: trình duyệt bắt buộc phải có 1 lần chạm của người dùng mới mở được bảng chia sẻ,
+   * nên hiện bảng "Tải xong" với nút "Lưu vào Ảnh". Trên iPhone: bảng chia sẻ -> "Lưu video"/"Lưu hình ảnh"
+   * sẽ lưu thẳng vào ứng dụng Ảnh.
+   */
+  function offerSave(files, kind) {
+    state.pendingFiles = files;
+    const share = canShareFiles(files);
+    const isAudio = kind === 'audio';
+    $('sheetTitle').textContent = 'Tải xong!';
+    if (share) {
+      $('sheetSaveText').textContent = isAudio ? 'Lưu / chia sẻ file nhạc' : 'Lưu vào Ảnh';
+      $('sheetText').textContent = isAudio
+        ? (isIOS ? 'Bấm nút bên dưới → chọn “Lưu vào Tệp”.' : 'Bấm nút bên dưới để lưu hoặc gửi file nhạc.')
+        : (isIOS
+          ? `Bấm nút bên dưới → chọn “${kind === 'image' ? 'Lưu hình ảnh' : 'Lưu video'}” để lưu thẳng vào ứng dụng Ảnh.`
+          : 'Bấm nút bên dưới → chọn ứng dụng để lưu (Google Photos, Files...) hoặc chọn “Tải xuống”.');
+    } else {
+      $('sheetSaveText').textContent = 'Lưu về máy';
+      $('sheetText').textContent = 'File sẽ được lưu vào mục Tải xuống (Downloads) của máy.';
+    }
+    $('sheet').hidden = false;
+  }
+  $('sheetSave').addEventListener('click', async () => {
+    const files = state.pendingFiles || [];
+    if (!files.length) return closeSheet();
+    if (canShareFiles(files)) {
+      try {
+        await navigator.share({ files });
+        toast('Đã lưu 🎉', 'success');
+        closeSheet();
+      } catch (err) {
+        if (err.name !== 'AbortError') { files.forEach(saveBlobFile); toast('Đã lưu vào mục Tải xuống.', 'success'); closeSheet(); }
+        // AbortError = người dùng đóng bảng chia sẻ: giữ nguyên để bấm lại
+      }
+    } else {
+      files.forEach(saveBlobFile);
+      toast('Đã lưu vào mục Tải xuống.', 'success');
+      closeSheet();
+    }
+  });
+  function closeSheet() { $('sheet').hidden = true; state.pendingFiles = null; }
+  $('sheetClose').addEventListener('click', closeSheet);
+  $('sheet').addEventListener('click', (e) => { if (e.target === $('sheet')) closeSheet(); });
+
+  async function runDownload(kind) {
+    const info = state.info;
+    if (!info || state.downloading) return;
+    state.downloading = true; state.abort = new AbortController();
+    render(); $('btnVideo').disabled = true; $('btnAudio').disabled = true;
+    try {
+      const files = [];
+      if (kind === 'video') {
+        const merge = info.video_download_path.includes('/merge');
+        const f = await fetchWithProgress(info.video_download_path, merge ? 'Đang ghép & tải video HD...' : 'Đang tải video...', 'video.mp4', 'video/mp4');
+        if (f) files.push(f);
+      } else if (kind === 'audio') {
+        const ext = info.audio_ext || 'mp3';
+        const f = await fetchWithProgress(info.audio_download_path, 'Đang tải nhạc nền...', 'audio.' + ext, ext === 'mp3' ? 'audio/mpeg' : 'audio/mp4');
+        if (f) files.push(f);
+      } else {
+        const paths = info.image_download_paths || [];
+        for (let i = 0; i < paths.length; i++) {
+          const f = await fetchWithProgress(paths[i], `Đang tải ảnh ${i + 1}/${paths.length}...`, `image_${i + 1}.jpg`, 'image/jpeg');
+          if (f) files.push(f);
+        }
+      }
+      hideProgress();
+      if (files.length) offerSave(files, kind);
+    } catch (err) {
+      hideProgress();
+      if (err.name === 'AbortError') toast('Đã hủy tải.', 'info');
+      else if (err instanceof TypeError) toast('Mất kết nối khi đang tải. Vui lòng thử lại.', 'error');
+      else toast(err.message || 'Có lỗi khi tải.', 'error');
+    } finally {
+      state.downloading = false; state.abort = null;
+      render();
+      if (state.info) renderCard(state.info);
+    }
+  }
+  $('btnVideo').addEventListener('click', () => {
+    const info = state.info; if (!info) return;
+    const isImagePost = info.images && info.images.length > 0 && !info.video_download_path;
+    runDownload(isImagePost ? 'image' : 'video');
+  });
+  $('btnAudio').addEventListener('click', () => runDownload('audio'));
+
+  // ------------------------------------------------------------------ hướng dẫn cài lên màn hình chính
+  function renderInstallTip() {
+    const tip = $('installTip');
+    if (isStandalone) { tip.hidden = true; return; }
+    tip.innerHTML = isIOS
+      ? '<b>Dùng như app:</b> trong Safari bấm nút <b>Chia sẻ</b> (ô vuông có mũi tên) → <b>Thêm vào MH chính</b>.'
+      : '<b>Dùng như app:</b> trong Chrome bấm menu <b>⋮</b> → <b>Thêm vào màn hình chính</b> / <b>Cài đặt ứng dụng</b>.';
+  }
+
+  // Cho phép mở trang kèm link: /?url=https://v.douyin.com/xxx (tiện khi dùng phím tắt iOS)
+  const preset = new URLSearchParams(location.search).get('url');
+  if (preset) { $('input').value = preset; }
+
+  renderInstallTip();
+  render();
+  ping();
+  autoDetectClipboard();
+  if (preset) extract();
+})();
+</script>
+</body>
+</html>
