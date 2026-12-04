@@ -1,8 +1,8 @@
 FROM python:3.12-slim
 
-# ffmpeg dùng để ghép video + audio DASH của Bilibili (chất lượng cao nhất)
+# ffmpeg: ghép video Bilibili HD + in phụ đề (libass). fonts-dejavu-core: font có đủ dấu tiếng Việt
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+    && apt-get install -y --no-install-recommends ffmpeg ca-certificates fonts-dejavu-core fontconfig \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

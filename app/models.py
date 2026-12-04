@@ -7,6 +7,13 @@ class ExtractRequest(BaseModel):
     url: str = Field(..., min_length=1, max_length=4000, description="Link hoặc đoạn text chia sẻ từ app")
 
 
+class SubtitleRequest(BaseModel):
+    url: str = Field(..., min_length=1, max_length=4000)
+    # "bar": thêm dải đen bên dưới video và đặt phụ đề trong đó (không che chữ gốc)
+    # "overlay": phụ đề đè lên phần dưới video
+    mode: str = Field("bar", pattern="^(bar|overlay)$")
+
+
 class ExtractResponse(BaseModel):
     platform: str                      # "douyin" | "bilibili"
     id: str                            # aweme_id hoặc BV id

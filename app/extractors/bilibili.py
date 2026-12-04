@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 
@@ -46,13 +47,60 @@ def bili_headers() -> dict:
 
 @dataclass
 class BiliExtra:
-    """Thông tin phụ để main.py quyết định có ghép HD bằng ffmpeg hay không."""
+    """Thông tin phụ để main.py quyết định cách tải (MP4 liền hay ghép DASH bằng ffmpeg)."""
     bvid: str
     cid: int
     progressive_qn: int | None
     dash_video_url: str | None
     dash_video_qn: int | None
     dash_audio_url: str | None
+
+
+@dataclass
+class BiliStreams:
+    """Danh sách link ứng viên (đã sắp xếp: máy chủ chính trước, PCDN sau) cho từng loại luồng."""
+    progressive: list[str] = field(default_factory=list)
+    progressive_qn: int | None = None
+    dash_video: list[str] = field(default_factory=list)
+    dash_qn: int | None = None
+    dash_audio: list[str] = field(default_factory=list)
+
+
+# Máy chủ UPOS chính thức của Bilibili. Link PCDN (mcdn/szbdyd, cổng lạ) thường bị từ chối khi
+# tải từ server đặt ngoài Trung Quốc -> đổi host sang các máy chủ này (cách BBDown --upos-host dùng).
+OFFICIAL_UPOS_HOSTS = (
+    "upos-sz-mirrorcos.bilivideo.com",
+    "upos-sz-mirrorali.bilivideo.com",
+    "upos-sz-mirrorhw.bilivideo.com",
+)
+
+
+def _is_pcdn(url: str) -> bool:
+    netloc = urlparse(url).netloc.lower()
+    return "mcdn.bilivideo" in netloc or "szbdyd.com" in netloc or ":" in netloc
+
+
+def _swap_host(url: str, host: str) -> str:
+    parts = urlparse(url)
+    return urlunparse(("https", host, parts.path, parts.params, parts.query, parts.fragment))
+
+
+def rank_candidates(urls: list[str]) -> list[str]:
+    """Máy chủ chính trước -> bản PCDN đổi sang host chính -> PCDN gốc (cuối cùng)."""
+    urls = [u for u in urls if u]
+    ordered: list[str] = [u for u in urls if not _is_pcdn(u)]
+    for u in urls:
+        if _is_pcdn(u) and "/upgcxcode/" in u:
+            ordered += [_swap_host(u, h) for h in OFFICIAL_UPOS_HOSTS]
+    ordered += [u for u in urls if _is_pcdn(u)]
+    seen: set[str] = set()
+    return [u for u in ordered if not (u in seen or seen.add(u))]
+
+
+def _urls_of(item: dict) -> list[str]:
+    main = item.get("baseUrl") or item.get("base_url") or item.get("url")
+    backups = item.get("backupUrl") or item.get("backup_url") or []
+    return [main, *backups] if main else list(backups)
 
 
 def _parse_ids(url: str) -> tuple[str | None, int | None, int]:
@@ -98,26 +146,43 @@ async def _get_json(client: httpx.AsyncClient, url: str, params: dict) -> dict:
     return payload.get("data") or {}
 
 
-async def fetch_dash(client: httpx.AsyncClient, bvid: str, cid: int) -> tuple[str | None, int | None, str | None]:
-    """Lấy (video_url HD, qn, audio_url) từ luồng DASH. Link có hạn ~2 giờ nên luôn lấy mới khi cần."""
-    data = await _get_json(client, API_PLAY, {"bvid": bvid, "cid": cid, "qn": 127, "fnval": 4048, "fourk": 1})
-    dash = data.get("dash") or {}
-    dash_audio = dash_video = None
-    dash_qn = None
-    audios = list(dash.get("audio") or [])
-    flac = (dash.get("flac") or {}).get("audio")
-    if audios:
-        best_audio = max(audios, key=lambda a: a.get("bandwidth", 0))
-        dash_audio = best_audio.get("baseUrl") or best_audio.get("base_url")
-    elif flac:
-        dash_audio = flac.get("baseUrl") or flac.get("base_url")
-    videos = list(dash.get("video") or [])
-    if videos:
-        # Độ phân giải cao nhất; cùng độ phân giải ưu tiên AVC/H.264 (codecid 7) để mọi điện thoại phát được
-        best_video = max(videos, key=lambda v: (v.get("id", 0), v.get("codecid") == 7, v.get("bandwidth", 0)))
-        dash_video = best_video.get("baseUrl") or best_video.get("base_url")
-        dash_qn = best_video.get("id")
-    return dash_video, dash_qn, dash_audio
+async def get_streams(client: httpx.AsyncClient, bvid: str, cid: int) -> BiliStreams:
+    """Lấy link mới (link Bilibili chỉ sống ~2 giờ). Gọi lại ngay trước mỗi lần tải."""
+    out = BiliStreams()
+
+    # MP4 liền (có tiếng)
+    try:
+        prog = await _get_json(
+            client, API_PLAY, {"bvid": bvid, "cid": cid, "qn": 116, "fnval": 1, "fourk": 1, "high_quality": 1, "platform": "pc"}
+        )
+        durl = prog.get("durl") or []
+        if durl:
+            out.progressive = rank_candidates(_urls_of(durl[0]))
+            out.progressive_qn = prog.get("quality")
+    except ExtractError as exc:
+        if exc.status_code in (403, 404):
+            raise
+
+    # DASH: video HD + audio
+    try:
+        data = await _get_json(client, API_PLAY, {"bvid": bvid, "cid": cid, "qn": 127, "fnval": 4048, "fourk": 1})
+        dash = data.get("dash") or {}
+        audios = list(dash.get("audio") or [])
+        flac = (dash.get("flac") or {}).get("audio")
+        if audios:
+            best_audio = max(audios, key=lambda a: a.get("bandwidth", 0))
+            out.dash_audio = rank_candidates(_urls_of(best_audio))
+        elif flac:
+            out.dash_audio = rank_candidates(_urls_of(flac))
+        videos = list(dash.get("video") or [])
+        if videos:
+            # Độ phân giải cao nhất; cùng độ phân giải ưu tiên AVC/H.264 (codecid 7) để mọi điện thoại phát được
+            best_video = max(videos, key=lambda v: (v.get("id", 0), v.get("codecid") == 7, v.get("bandwidth", 0)))
+            out.dash_video = rank_candidates(_urls_of(best_video))
+            out.dash_qn = best_video.get("id")
+    except ExtractError:
+        pass
+    return out
 
 
 async def extract_bilibili(client: httpx.AsyncClient, url: str) -> tuple[ExtractResponse, BiliExtra]:
@@ -143,19 +208,12 @@ async def extract_bilibili(client: httpx.AsyncClient, url: str) -> tuple[Extract
     if not cid:
         raise ExtractError(502, "PARSE_FAILED", "Không lấy được cid của video Bilibili.")
 
-    # 1) MP4 liền (có tiếng)
-    prog = await _get_json(
-        client, API_PLAY, {"bvid": bvid, "cid": cid, "qn": 116, "fnval": 1, "fourk": 1, "platform": "pc"}
-    )
-    durl = prog.get("durl") or []
-    video_url = durl[0].get("url") if durl else None
-    progressive_qn = prog.get("quality")
-
-    # 2) DASH để lấy audio + video HD
-    try:
-        dash_video, dash_qn, dash_audio = await fetch_dash(client, bvid, int(cid))
-    except ExtractError:
-        dash_video = dash_qn = dash_audio = None
+    streams = await get_streams(client, bvid, int(cid))
+    video_url = streams.progressive[0] if streams.progressive else None
+    progressive_qn = streams.progressive_qn
+    dash_video = streams.dash_video[0] if streams.dash_video else None
+    dash_qn = streams.dash_qn
+    dash_audio = streams.dash_audio[0] if streams.dash_audio else None
 
     if not video_url and not dash_video:
         raise ExtractError(404, "NO_MEDIA", "Không lấy được luồng video (có thể cần đăng nhập hoặc trả phí).")

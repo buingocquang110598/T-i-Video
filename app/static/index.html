@@ -139,6 +139,18 @@
   @keyframes up { from { transform: translateY(100%); } }
   .sheet h3 { margin: 0; font-size: 17px; }
   .sheet p { margin: 0 0 6px; color: var(--muted); font-size: 14px; }
+  .btn.sub { background: linear-gradient(135deg, #7C3AED, #FE2C55); color: #fff; }
+  .opt { display: flex; gap: 12px; align-items: flex-start; text-align: left; padding: 14px; border-radius: 14px;
+         background: var(--card-alt); border: 2px solid transparent; width: 100%; }
+  .opt.active { border-color: var(--accent); }
+  .opt b { display: block; font-size: 15px; }
+  .opt small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .opt .mock { width: 34px; height: 52px; border-radius: 6px; background: #3b82f6; position: relative; flex: none; overflow: hidden; }
+  .opt .mock i { position: absolute; left: 4px; right: 4px; height: 4px; border-radius: 2px; background: #fff; }
+  .opt .mock.bar { background: linear-gradient(#3b82f6 0 74%, #000 74%); }
+  .opt .mock.bar i { bottom: 6px; } .opt .mock.overlay i { bottom: 10px; }
+  .steps { margin: 4px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+  .sheet a.link { color: var(--accent); font-weight: 700; font-size: 14px; text-align: center; padding: 6px; text-decoration: none; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -156,6 +168,7 @@
     <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-images" viewBox="0 0 24 24"><path d="M18 22H4a2 2 0 0 1-2-2V6"/><path d="m22 13-1.3-1.3a2.4 2.4 0 0 0-3.4 0L11 18"/><circle cx="12" cy="8" r="2"/><rect x="6" y="2" width="16" height="16" rx="2"/></symbol>
+    <symbol id="i-captions" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15h4M15 15h2M7 11h2M13 11h4"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></symbol>
   </defs>
 </svg>
@@ -194,6 +207,7 @@
       <p class="title" id="title"></p>
       <button class="btn primary" id="btnVideo" type="button"></button>
       <button class="btn secondary" id="btnAudio" type="button"></button>
+      <button class="btn sub" id="btnSub" type="button"><svg class="icon"><use href="#i-captions"/></svg>Phụ đề tiếng Việt (Vietsub)</button>
     </div>
   </div>
 
@@ -234,7 +248,26 @@
     <h3 id="sheetTitle">Tải xong!</h3>
     <p id="sheetText"></p>
     <button class="btn save" id="sheetSave" type="button"><svg class="icon"><use href="#i-save"/></svg><span id="sheetSaveText">Lưu vào Ảnh</span></button>
+    <a class="link" id="sheetSrt" href="#" download hidden>Tải thêm file phụ đề .srt</a>
     <button class="btn secondary" id="sheetClose" type="button">Đóng</button>
+  </div>
+</div>
+
+<div class="sheet-backdrop" id="subSheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="subTitle">
+    <h3 id="subTitle">Dịch & ghép phụ đề tiếng Việt</h3>
+    <p>Máy chủ sẽ nghe lời thoại, dịch sang tiếng Việt rồi in chữ vào video. Chọn kiểu hiển thị:</p>
+    <button class="opt active" type="button" data-mode="bar">
+      <span class="mock bar"><i></i></span>
+      <span><b>Dải đen bên dưới video</b><small>Không che chữ Trung có sẵn trong video. Khuyên dùng cho Douyin.</small></span>
+    </button>
+    <button class="opt" type="button" data-mode="overlay">
+      <span class="mock overlay"><i></i></span>
+      <span><b>Chữ đè lên video</b><small>Giữ nguyên khung hình, phụ đề có nền mờ phía dưới.</small></span>
+    </button>
+    <ol class="steps"><li>Mất khoảng 1–5 phút tùy độ dài video.</li><li>Có thể tắt màn hình, quay lại vẫn tiếp tục.</li></ol>
+    <button class="btn sub" id="subStart" type="button"><svg class="icon"><use href="#i-captions"/></svg>Bắt đầu</button>
+    <button class="btn secondary" id="subClose" type="button">Hủy</button>
   </div>
 </div>
 
@@ -253,7 +286,7 @@
   const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 
-  const state = { info: null, loading: false, downloading: false, abort: null, pendingFiles: null, lastClip: '' };
+  const state = { info: null, loading: false, downloading: false, abort: null, pendingFiles: null, lastClip: '', subJob: null };
 
   // ------------------------------------------------------------------ tiện ích
   const LINK_RE = /(https?:\/\/)?((?:[\w-]+\.)*(?:douyin\.com|iesdouyin\.com|bilibili\.com|b23\.tv|bili2233\.cn))\/[^\s，。！？、）】]*/i;
@@ -441,6 +474,8 @@
     const a = $('btnAudio');
     a.innerHTML = `${icon('i-music')}${info.audio_download_path ? 'Tải Nhạc Nền' : 'Không có nhạc nền'}`;
     a.disabled = !info.audio_download_path;
+    $('btnSub').hidden = isImagePost;
+    $('btnSub').disabled = false;
     $('card').hidden = false;
     render();
   }
@@ -462,7 +497,10 @@
     }
   }
   function hideProgress() { $('progress').hidden = true; }
-  $('progCancel').addEventListener('click', () => state.abort && state.abort.abort());
+  $('progCancel').addEventListener('click', () => {
+    if (state.subJob) return cancelSubJob();
+    if (state.abort) state.abort.abort();
+  });
 
   /** Tải về bộ nhớ (Blob) với tiến trình. Trả về File, hoặc null nếu đã chuyển sang để trình duyệt tự tải. */
   async function fetchWithProgress(path, label, fallbackName, mime) {
@@ -522,11 +560,14 @@
    * nên hiện bảng "Tải xong" với nút "Lưu vào Ảnh". Trên iPhone: bảng chia sẻ -> "Lưu video"/"Lưu hình ảnh"
    * sẽ lưu thẳng vào ứng dụng Ảnh.
    */
-  function offerSave(files, kind) {
+  function offerSave(files, kind, extra = {}) {
     state.pendingFiles = files;
+    const srt = $('sheetSrt');
+    srt.hidden = !extra.srtUrl;
+    if (extra.srtUrl) srt.href = extra.srtUrl;
     const share = canShareFiles(files);
     const isAudio = kind === 'audio';
-    $('sheetTitle').textContent = 'Tải xong!';
+    $('sheetTitle').textContent = extra.title || 'Tải xong!';
     if (share) {
       $('sheetSaveText').textContent = isAudio ? 'Lưu / chia sẻ file nhạc' : 'Lưu vào Ảnh';
       $('sheetText').textContent = isAudio
@@ -566,7 +607,7 @@
     const info = state.info;
     if (!info || state.downloading) return;
     state.downloading = true; state.abort = new AbortController();
-    render(); $('btnVideo').disabled = true; $('btnAudio').disabled = true;
+    render(); $('btnVideo').disabled = true; $('btnAudio').disabled = true; $('btnSub').disabled = true;
     try {
       const files = [];
       if (kind === 'video') {
@@ -604,6 +645,122 @@
   });
   $('btnAudio').addEventListener('click', () => runDownload('audio'));
 
+  // ------------------------------------------------------------------ phụ đề tiếng Việt
+  const SUB_KEY = 'vietsub_job';
+  let subMode = 'bar';
+  let pollTimer = null;
+
+  document.querySelectorAll('.opt').forEach((el) => el.addEventListener('click', () => {
+    document.querySelectorAll('.opt').forEach((o) => o.classList.toggle('active', o === el));
+    subMode = el.dataset.mode;
+  }));
+  $('btnSub').addEventListener('click', () => { if (state.info && !state.downloading) $('subSheet').hidden = false; });
+  $('subClose').addEventListener('click', () => { $('subSheet').hidden = true; });
+  $('subSheet').addEventListener('click', (e) => { if (e.target === $('subSheet')) $('subSheet').hidden = true; });
+
+  function saveSubJob(job) {
+    try { job ? localStorage.setItem(SUB_KEY, JSON.stringify(job)) : localStorage.removeItem(SUB_KEY); } catch { /* chế độ riêng tư */ }
+  }
+  function loadSubJob() {
+    try { return JSON.parse(localStorage.getItem(SUB_KEY) || 'null'); } catch { return null; }
+  }
+
+  $('subStart').addEventListener('click', async () => {
+    $('subSheet').hidden = true;
+    const value = $('input').value.trim();
+    if (!value) return;
+    setBusySub(true);
+    setProgress({ label: 'Đang gửi yêu cầu...' });
+    try {
+      const res = await fetch(API + '/api/subtitle', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: value, mode: subMode }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && data.error && data.error.message) || `Lỗi HTTP ${res.status}`);
+      state.subJob = { id: data.id, title: state.info ? state.info.title : '' };
+      saveSubJob(state.subJob);
+      pollSubJob();
+    } catch (err) {
+      setBusySub(false); hideProgress();
+      toast(err instanceof TypeError ? 'Không kết nối được máy chủ.' : err.message, 'error');
+    }
+  });
+
+  function setBusySub(busy) {
+    state.downloading = busy;
+    render();
+    ['btnVideo', 'btnAudio', 'btnSub'].forEach((id) => { $(id).disabled = busy; });
+    if (!busy && state.info) renderCard(state.info);
+  }
+
+  async function pollSubJob() {
+    clearTimeout(pollTimer);
+    const job = state.subJob;
+    if (!job) return;
+    try {
+      const res = await fetch(`${API}/api/subtitle/${job.id}`, { cache: 'no-store' });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && data.error && data.error.message) || `Lỗi HTTP ${res.status}`);
+      if (data.status === 'done') return finishSubJob(data);
+      if (data.status === 'error' || data.status === 'cancelled') {
+        endSubJob();
+        if (data.status === 'error') toast(data.error || 'Tạo phụ đề thất bại.', 'error');
+        return;
+      }
+      const p = data.progress;
+      setProgress({ label: data.step, written: p >= 0 ? Math.round(p * 1000) : 0, total: p >= 0 ? 1000 : 0 });
+      $('progBytes').textContent = data.segments ? `${data.segments} câu thoại` : 'Máy chủ đang xử lý...';
+    } catch (err) {
+      if (!(err instanceof TypeError)) { endSubJob(); toast(err.message, 'error'); return; }
+      $('progBytes').textContent = 'Mất kết nối, đang thử lại...';
+    }
+    pollTimer = setTimeout(pollSubJob, 2000);
+  }
+
+  function endSubJob() {
+    clearTimeout(pollTimer);
+    state.subJob = null; saveSubJob(null);
+    hideProgress(); setBusySub(false);
+  }
+
+  async function cancelSubJob() {
+    const job = state.subJob;
+    endSubJob();
+    if (job) fetch(`${API}/api/subtitle/${job.id}`, { method: 'DELETE' }).catch(() => {});
+    toast('Đã hủy tạo phụ đề.', 'info');
+  }
+
+  async function finishSubJob(data) {
+    clearTimeout(pollTimer);
+    state.subJob = null; saveSubJob(null);
+    state.abort = new AbortController();
+    try {
+      const f = await fetchWithProgress(data.video_path, 'Đang tải video Vietsub về máy...', 'vietsub.mp4', 'video/mp4');
+      hideProgress();
+      if (f) offerSave([f], 'video', { title: 'Video Vietsub đã xong!', srtUrl: API + data.srt_path });
+    } catch (err) {
+      hideProgress();
+      toast(err.name === 'AbortError' ? 'Đã hủy tải.' : (err.message || 'Tải video thất bại.'), err.name === 'AbortError' ? 'info' : 'error');
+    } finally {
+      state.abort = null;
+      setBusySub(false);
+    }
+  }
+
+  // Mở lại trang khi job đang chạy -> tiếp tục theo dõi
+  function resumeSubJob() {
+    const job = loadSubJob();
+    if (!job || !job.id) return;
+    state.subJob = job;
+    setBusySub(true);
+    setProgress({ label: 'Đang tiếp tục tạo phụ đề...' });
+    pollSubJob();
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.subJob) pollSubJob();
+  });
+
   // ------------------------------------------------------------------ hướng dẫn cài lên màn hình chính
   function renderInstallTip() {
     const tip = $('installTip');
@@ -621,6 +778,7 @@
   render();
   ping();
   autoDetectClipboard();
+  resumeSubJob();
   if (preset) extract();
 })();
 </script>

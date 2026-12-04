@@ -10,3 +10,5 @@ services:
         value: "*"
       - key: BILIBILI_SESSDATA
         sync: false
+      - key: GROQ_API_KEY
+        sync: false

@@ -30,10 +30,11 @@ from .extractors import (
     extract_bilibili,
     extract_douyin,
     extract_with_ytdlp,
-    fetch_dash,
+    get_streams,
 )
-from .models import ExtractRequest, ExtractResponse
-from .utils import DESKTOP_UA, MOBILE_UA, detect_platform, extract_url, host_matches
+from . import subtitle
+from .models import ExtractRequest, ExtractResponse, SubtitleRequest
+from .utils import MOBILE_UA, detect_platform, extract_url, host_matches
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("video-api")
@@ -64,7 +65,10 @@ async def lifespan(app: FastAPI):
         follow_redirects=False,
     )
     log.info("ffmpeg: %s", FFMPEG or "KHÔNG có (Bilibili chỉ tải MP4 liền, không ghép HD)")
+    log.info("Phụ đề tiếng Việt: %s", "BẬT" if subtitle.groq_key() else "TẮT (chưa có GROQ_API_KEY)")
+    cleaner = asyncio.create_task(subtitle.cleanup_loop())
     yield
+    cleaner.cancel()
     await app.state.http.aclose()
 
 
@@ -75,7 +79,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=_origins,
     allow_credentials=False,  # phải False khi dùng "*"
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=["Content-Length", "Content-Disposition", "Content-Range", "Accept-Ranges"],
 )
@@ -157,7 +161,7 @@ async def manifest():
 
 @app.get("/health")
 async def health():
-    return {"status": "ok", "ffmpeg": bool(FFMPEG)}
+    return {"status": "ok", "ffmpeg": bool(FFMPEG), "subtitle": bool(FFMPEG and subtitle.groq_key())}
 
 
 @app.post("/api/extract", response_model=ExtractResponse)
@@ -183,68 +187,97 @@ async def extract(req: ExtractRequest):
             raise exc  # báo lỗi gốc, dễ hiểu hơn
 
     # ---- Đường dẫn tải qua backend
-    if data.video_url:
+    if data.platform == "bilibili" and extra is not None:
+        # Bilibili: KHÔNG gửi link CDN cho app (hết hạn ~2 giờ, hay rơi vào PCDN bị chặn).
+        # Thay vào đó app gọi endpoint lấy link mới + thử lần lượt các máy chủ ngay lúc tải.
+        name_mp4 = safe_filename(data.title, "mp4")
         use_merge = (
-            extra is not None
-            and FFMPEG is not None
+            FFMPEG is not None
             and extra.dash_video_url
             and extra.dash_audio_url
             and (extra.progressive_qn is None or (extra.dash_video_qn or 0) > extra.progressive_qn)
         )
         if use_merge:
-            data.video_download_path = "/api/bilibili/merge?" + urlencode(
-                {"bvid": extra.bvid, "cid": extra.cid, "name": safe_filename(data.title, "mp4")}
-            )
+            data.video_download_path = "/api/bilibili/merge?" + urlencode({"bvid": extra.bvid, "cid": extra.cid, "name": name_mp4})
             data.quality = QUALITY_NAMES.get(extra.dash_video_qn or 0, data.quality)
-        else:
+        elif data.video_url:
+            data.video_download_path = "/api/bilibili/stream?" + urlencode(
+                {"bvid": extra.bvid, "cid": extra.cid, "kind": "video", "name": name_mp4}
+            )
+        if data.audio_url:
+            data.audio_download_path = "/api/bilibili/stream?" + urlencode(
+                {"bvid": extra.bvid, "cid": extra.cid, "kind": "audio", "name": safe_filename(data.title, data.audio_ext or "m4a")}
+            )
+    else:
+        if data.video_url:
             data.video_download_path = proxy_path(data.video_url, data.platform, "video", data.title, "mp4")
-    if data.audio_url:
-        data.audio_download_path = proxy_path(
-            data.audio_url, data.platform, "audio", data.title, data.audio_ext or "mp3"
-        )
+        if data.audio_url:
+            data.audio_download_path = proxy_path(
+                data.audio_url, data.platform, "audio", data.title, data.audio_ext or "mp3"
+            )
     data.image_download_paths = [
         proxy_path(img, data.platform, "image", f"{data.title}_{i + 1}", "jpg") for i, img in enumerate(data.images)
     ]
     return data
 
 
-@app.get("/api/download")
-async def download(
-    request: Request,
-    url: str = Query(..., description="Link media gốc"),
-    platform: str = Query("douyin", pattern="^(douyin|bilibili)$"),
-    kind: str = Query("video", pattern="^(video|audio|image)$"),
-    name: str = Query("video.mp4", max_length=120),
-):
-    """Proxy stream file từ CDN về app, gắn header Referer/UA đúng và giữ Content-Length để app hiện %."""
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not host_matches(parsed.hostname or "", ALLOWED_MEDIA_HOSTS):
-        raise ExtractError(400, "URL_NOT_ALLOWED", "Chỉ cho phép tải từ máy chủ của Douyin/Bilibili.")
-
-    headers = upstream_headers(platform)
-    if request.headers.get("range"):
-        headers["Range"] = request.headers["range"]
-
-    client = httpx.AsyncClient(
-        timeout=httpx.Timeout(60.0, connect=15.0, read=60.0),
+def _media_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        timeout=httpx.Timeout(60.0, connect=10.0, read=60.0),
         follow_redirects=True,
         max_redirects=8,
         event_hooks={"request": [_block_private_redirect]},
     )
-    try:
-        upstream_req = client.build_request("GET", url, headers=headers)
-        upstream = await client.send(upstream_req, stream=True)
-    except httpx.HTTPError as exc:
-        await client.aclose()
-        raise ExtractError(502, "DOWNLOAD_FAILED", f"Không tải được file từ máy chủ gốc: {exc}") from exc
 
-    if upstream.status_code >= 400:
-        status = upstream.status_code
-        await upstream.aclose()
+
+def _allowed(url: str) -> bool:
+    parsed = urlparse(url)
+    return parsed.scheme in ("http", "https") and host_matches(parsed.hostname or "", ALLOWED_MEDIA_HOSTS)
+
+
+async def proxy_first_working(
+    candidates: list[str], platform: str, kind: str, name: str, range_header: str | None = None
+) -> StreamingResponse:
+    """Thử lần lượt từng link ứng viên, stream về link đầu tiên trả 200/206."""
+    candidates = [u for u in candidates if _allowed(u)]
+    if not candidates:
+        raise ExtractError(400, "URL_NOT_ALLOWED", "Chỉ cho phép tải từ máy chủ của Douyin/Bilibili.")
+
+    headers = upstream_headers(platform)
+    if range_header:
+        headers["Range"] = range_header
+
+    client = _media_client()
+    upstream = None
+    last_status: int | None = None
+    last_error: str | None = None
+    for url in candidates:
+        host = urlparse(url).netloc
+        try:
+            resp = await client.send(client.build_request("GET", url, headers=headers), stream=True)
+        except httpx.HTTPError as exc:
+            last_error = str(exc)
+            log.warning("Tải lỗi mạng từ %s: %s", host, exc)
+            continue
+        if resp.status_code < 400:
+            upstream = resp
+            log.info("Tải %s %s từ %s (HTTP %s)", platform, kind, host, resp.status_code)
+            break
+        last_status = resp.status_code
+        log.warning("CDN %s trả HTTP %s", host, resp.status_code)
+        await resp.aclose()
+
+    if upstream is None:
         await client.aclose()
-        if status in (403, 404, 410):
+        detail = f"HTTP {last_status}" if last_status else (last_error or "không phản hồi")
+        if platform == "douyin" and last_status in (403, 404, 410):
             raise ExtractError(410, "LINK_EXPIRED", "Link tải đã hết hạn, hãy bấm 'Lấy Video' lại.")
-        raise ExtractError(502, "DOWNLOAD_FAILED", f"Máy chủ gốc trả lỗi HTTP {status}.")
+        raise ExtractError(
+            502,
+            "DOWNLOAD_FAILED",
+            f"Máy chủ {'Bilibili' if platform == 'bilibili' else 'Douyin'} từ chối cho tải ({detail}) "
+            f"sau khi thử {len(candidates)} máy chủ. Thử lại sau ít phút.",
+        )
 
     default_type = {"video": "video/mp4", "audio": "audio/mpeg" if name.endswith(".mp3") else "audio/mp4", "image": "image/jpeg"}[kind]
     ctype = upstream.headers.get("content-type", default_type)
@@ -269,46 +302,161 @@ async def download(
     )
 
 
+@app.get("/api/download")
+async def download(
+    request: Request,
+    url: str = Query(..., description="Link media gốc"),
+    platform: str = Query("douyin", pattern="^(douyin|bilibili)$"),
+    kind: str = Query("video", pattern="^(video|audio|image)$"),
+    name: str = Query("video.mp4", max_length=120),
+):
+    """Proxy stream file từ CDN về app, gắn header Referer/UA đúng và giữ Content-Length để app hiện %."""
+    return await proxy_first_working([url], platform, kind, name, request.headers.get("range"))
+
+
+@app.get("/api/bilibili/stream")
+async def bilibili_stream(
+    request: Request,
+    bvid: str = Query(..., pattern=r"^BV[0-9A-Za-z]{10}$"),
+    cid: int = Query(..., gt=0),
+    kind: str = Query("video", pattern="^(video|audio)$"),
+    name: str = Query("video.mp4", max_length=120),
+):
+    """Lấy link Bilibili MỚI ngay lúc tải rồi thử lần lượt máy chủ chính/dự phòng."""
+    streams = await get_streams(app.state.http, bvid, cid)
+    if kind == "video":
+        candidates = streams.progressive or streams.dash_video
+    else:
+        candidates = streams.dash_audio
+    if not candidates:
+        raise ExtractError(404, "NO_MEDIA", "Bilibili không trả về luồng để tải (có thể cần đăng nhập).")
+    return await proxy_first_working(candidates, "bilibili", kind, name, request.headers.get("range"))
+
+
+async def _download_to_file(client: httpx.AsyncClient, candidates: list[str], headers: dict, path: str) -> None:
+    last = "không phản hồi"
+    for url in candidates:
+        if not _allowed(url):
+            continue
+        try:
+            async with client.stream("GET", url, headers=headers) as resp:
+                if resp.status_code >= 400:
+                    last = f"HTTP {resp.status_code}"
+                    log.warning("CDN %s trả %s", urlparse(url).netloc, last)
+                    continue
+                with open(path, "wb") as fh:
+                    async for chunk in resp.aiter_bytes(256 * 1024):
+                        fh.write(chunk)
+                return
+        except httpx.HTTPError as exc:
+            last = str(exc)
+            log.warning("Tải lỗi mạng từ %s: %s", urlparse(url).netloc, exc)
+    raise ExtractError(502, "DOWNLOAD_FAILED", f"Máy chủ Bilibili từ chối cho tải ({last}). Thử lại sau ít phút.")
+
+
 @app.get("/api/bilibili/merge")
 async def bilibili_merge(
     bvid: str = Query(..., pattern=r"^BV[0-9A-Za-z]{10}$"),
     cid: int = Query(..., gt=0),
     name: str = Query("video.mp4", max_length=120),
 ):
-    """Ghép video DASH chất lượng cao nhất + audio thành 1 file MP4 (cần ffmpeg trên server)."""
-    if not FFMPEG:
-        raise ExtractError(501, "FFMPEG_MISSING", "Server chưa cài ffmpeg nên không ghép được video HD.")
+    """Tải video DASH chất lượng cao nhất + audio về server rồi ghép thành 1 file MP4 bằng ffmpeg."""
+    streams = await get_streams(app.state.http, bvid, cid)
+    if not FFMPEG or not streams.dash_video or not streams.dash_audio:
+        # Không ghép được -> trả MP4 liền (chất lượng thấp hơn) thay vì báo lỗi
+        if streams.progressive:
+            return await proxy_first_working(streams.progressive, "bilibili", "video", name)
+        raise ExtractError(404, "NO_MEDIA", "Không lấy được luồng video để tải.")
 
-    video_url, _, audio_url = await fetch_dash(app.state.http, bvid, cid)
-    if not video_url or not audio_url:
-        raise ExtractError(404, "NO_MEDIA", "Không lấy được luồng DASH để ghép.")
-
-    hdr = bili_headers()
-    header_str = "".join(f"{k}: {v}\r\n" for k, v in hdr.items() if k != "User-Agent")
     tmpdir = tempfile.mkdtemp(prefix="bili_")
-    out_path = os.path.join(tmpdir, "out.mp4")
-    cmd = [
-        FFMPEG, "-hide_banner", "-loglevel", "error", "-y",
-        "-user_agent", DESKTOP_UA, "-headers", header_str, "-i", video_url,
-        "-user_agent", DESKTOP_UA, "-headers", header_str, "-i", audio_url,
-        "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", out_path,
-    ]
-    async with MERGE_SEMAPHORE:
-        proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
-        try:
-            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=int(os.getenv("MERGE_TIMEOUT", "600")))
-        except asyncio.TimeoutError:
-            proc.kill()
-            shutil.rmtree(tmpdir, ignore_errors=True)
-            raise ExtractError(504, "MERGE_TIMEOUT", "Ghép video quá lâu, hãy thử lại.")
-    if proc.returncode != 0 or not os.path.exists(out_path):
-        shutil.rmtree(tmpdir, ignore_errors=True)
-        log.error("ffmpeg lỗi: %s", stderr.decode(errors="ignore")[:500])
-        raise ExtractError(502, "MERGE_FAILED", "Ghép video thất bại.")
+    v_path, a_path, out_path = (os.path.join(tmpdir, n) for n in ("v.m4s", "a.m4s", "out.mp4"))
+    try:
+        async with MERGE_SEMAPHORE:
+            client = _media_client()
+            try:
+                hdr = bili_headers()
+                await asyncio.gather(
+                    _download_to_file(client, streams.dash_video, hdr, v_path),
+                    _download_to_file(client, streams.dash_audio, hdr, a_path),
+                )
+            finally:
+                await client.aclose()
 
+            cmd = [
+                FFMPEG, "-hide_banner", "-loglevel", "error", "-y", "-i", v_path, "-i", a_path,
+                "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-movflags", "+faststart", out_path,
+            ]
+            proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE)
+            try:
+                _, stderr = await asyncio.wait_for(proc.communicate(), timeout=int(os.getenv("MERGE_TIMEOUT", "600")))
+            except asyncio.TimeoutError:
+                proc.kill()
+                raise ExtractError(504, "MERGE_TIMEOUT", "Ghép video quá lâu, hãy thử lại.")
+        if proc.returncode != 0 or not os.path.exists(out_path):
+            log.error("ffmpeg lỗi: %s", stderr.decode(errors="ignore")[:500])
+            raise ExtractError(502, "MERGE_FAILED", "Ghép video thất bại.")
+    except ExtractError as exc:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        # Ghép HD lỗi -> thử trả MP4 liền
+        if streams.progressive and exc.code in ("DOWNLOAD_FAILED", "MERGE_FAILED"):
+            log.warning("Ghép HD lỗi (%s), chuyển sang MP4 liền", exc.code)
+            return await proxy_first_working(streams.progressive, "bilibili", "video", name)
+        raise
+    except Exception:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+        raise
+
+    for p in (v_path, a_path):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
     return FileResponse(
         out_path,
         media_type="video/mp4",
         headers={"Content-Disposition": content_disposition(name)},
         background=BackgroundTask(shutil.rmtree, tmpdir, True),
+    )
+
+
+# ----------------------------------------------------------------------------- phụ đề tiếng Việt
+@app.post("/api/subtitle")
+async def subtitle_start(req: SubtitleRequest):
+    """Bắt đầu tạo video Vietsub (chạy nền). Trả về job id để hỏi tiến độ."""
+    job = subtitle.start_job(req.url, req.mode, FFMPEG)
+    return job.public()
+
+
+@app.get("/api/subtitle/{job_id}")
+async def subtitle_status(job_id: str):
+    return subtitle.get_job(job_id).public()
+
+
+@app.delete("/api/subtitle/{job_id}")
+async def subtitle_cancel(job_id: str):
+    subtitle.cancel_job(job_id)
+    return {"ok": True}
+
+
+@app.get("/api/subtitle/{job_id}/video")
+async def subtitle_video(job_id: str):
+    job = subtitle.get_job(job_id)
+    if job.status != "done" or not job.out_path or not os.path.exists(job.out_path):
+        raise ExtractError(409, "NOT_READY", "Video phụ đề chưa xong hoặc đã hết hạn.")
+    return FileResponse(
+        job.out_path,
+        media_type="video/mp4",
+        headers={"Content-Disposition": content_disposition(safe_filename(job.title + " Vietsub", "mp4"))},
+    )
+
+
+@app.get("/api/subtitle/{job_id}/srt")
+async def subtitle_srt(job_id: str):
+    job = subtitle.get_job(job_id)
+    if not job.srt_path or not os.path.exists(job.srt_path):
+        raise ExtractError(409, "NOT_READY", "File phụ đề chưa xong hoặc đã hết hạn.")
+    return FileResponse(
+        job.srt_path,
+        media_type="application/x-subrip",
+        headers={"Content-Disposition": content_disposition(safe_filename(job.title + " Vietsub", "srt"))},
     )
